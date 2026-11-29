@@ -21,7 +21,7 @@ These agents assist users during meetings with real-time responses, generate pos
 
 - **Frontend:** Next.js 15.3.8, TypeScript, Tailwind CSS, ShadCN/UI
 - **Backend:** Inngest (serverless event orchestration)
-- **AI:** OpenAI Realtime API (Voice + Text Intelligence)
+- **AI:** OpenAI Realtime API for live voice conversations, connected to Stream Video through the server-side `connectOpenAi` integration; agent instructions are applied with `updateSession`.
 - **Video SDK:** Stream SDK
 - **Database:** Neon / PostgreSQL
 - **Authentication:** Better Auth
@@ -154,8 +154,9 @@ Open your browser at http://localhost:3000.
 
 ## 🧠 How It Works
 
-- AI Agent Creation: User creates an AI agent and defines its role.
-- Video Meeting: Stream SDK handles real-time video/audio.
-- Realtime AI: OpenAI Realtime API processes conversation live.
-- Automation: Inngest triggers post-meeting tasks (summaries, insights, etc.).
-- Storage: All data and transcripts are saved securely in the database.
+- **AI Agent Creation:** Users create an agent and define its role and instructions.
+- **Video Meeting:** Stream Video provides the real-time meeting and participant infrastructure.
+- **Live AI Agent:** When a meeting starts, the Stream webhook reaches `/api/webhook`. The handler loads the meeting's agent, connects it through `streamVideo.video.connectOpenAi`, and applies its saved instructions with `updateSession`.
+- **Post-Meeting Automation:** Stream lifecycle events trigger Inngest processing for transcripts, summaries, and related tasks.
+- **Storage:** Meeting data, transcripts, and recordings are stored by the application's backend.
+- **Architecture Guide:** See [Live AI Agent and OpenAI Realtime Architecture](CONTRIBUTING.md#live-ai-agent-and-openai-realtime-architecture) in the contributor guide.

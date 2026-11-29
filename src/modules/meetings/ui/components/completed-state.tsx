@@ -12,6 +12,8 @@ import {
   ClockFadingIcon,
   SparklesIcon,
   CopyIcon,
+  CheckSquareIcon,
+  LightbulbIcon,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -261,9 +263,33 @@ export const CompletedState = ({ data }: Props) => {
                     h2: (props) => (
                       <h2 className="text-xl font-medium mb-6" {...props} />
                     ),
-                    h3: (props) => (
-                      <h3 className="text-lg font-medium mb-6" {...props} />
-                    ),
+                    h3: ({ children, ...props }) => {
+                      const heading = String(children).trim().toLowerCase();
+
+                      if (heading === "action items") {
+                        return (
+                          <h3 className="mb-4 mt-8 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-lg font-semibold text-emerald-900" {...props}>
+                            <CheckSquareIcon className="size-5 shrink-0" />
+                            {children}
+                          </h3>
+                        );
+                      }
+
+                      if (heading === "key decisions") {
+                        return (
+                          <h3 className="mb-4 mt-8 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-lg font-semibold text-amber-900" {...props}>
+                            <LightbulbIcon className="size-5 shrink-0" />
+                            {children}
+                          </h3>
+                        );
+                      }
+
+                      return (
+                        <h3 className="mb-6 mt-6 text-lg font-medium" {...props}>
+                          {children}
+                        </h3>
+                      );
+                    },
                     h4: (props) => (
                       <h4 className="text-base font-medium mb-6" {...props} />
                     ),

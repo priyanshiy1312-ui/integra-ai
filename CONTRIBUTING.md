@@ -215,6 +215,145 @@ npx inngest-cli@latest dev
 | Local webhook URL is incorrect | Ensure the URL configured in `dev:webhook` is the same ngrok host as the Stream webhook destination, with `/api/webhook` appended to the destination. | `package.json`; ngrok configuration; Stream webhook configuration |
 | Stream credentials or webhook configuration are invalid | Check the local Stream API key and server secret, the configured webhook destination, and that requests include the required signature and API-key headers. The handler verifies the signature with the Stream SDK. | `env.example`; `src/lib/stream-video.ts`; `src/app/api/webhook/route.ts`; Stream configuration |
 
+## Live AI Agent and OpenAI Realtime Architecture
+
+This section documents the live voice-agent path currently implemented in `src/app/api/webhook/route.ts`. It describes the repository's actual integration rather than a separate browser-to-OpenAI implementation.
+
+### Architecture overview
+
+The application uses Stream Video for the meeting and its agent-participant integration with OpenAI Realtime. The Next.js webhook handles the server-side setup:
+
+```text
+User joins a Stream Video meeting
+             |
+             v
+Stream Video sends call.session_started
+             |
+             v
+POST /api/webhook
+  - verifies the signed webhook
+  - resolves the meeting and its configured agent
+  - creates the Stream call reference
+             |
+             v
+streamVideo.video.connectOpenAi(...)
+  - supplies the server-side OpenAI API key
+  - identifies the agent with agentUserId
+             |
+             v
+realtimeClient.updateSession(...)
+  - supplies the agent's stored instructions
+             |
+             v
+The AI agent participates in the Stream call
+```
+
+The Stream Video call is the meeting context. The Stream Node SDK's `connectOpenAi` integration establishes the Realtime agent connection for that call. Do not confuse this server-side integration with a browser connecting directly to OpenAI using a secret API key.
+
+### Session startup: from webhook to Realtime
+
+The implementation is in `src/app/api/webhook/route.ts`:
+
+1. **Receive and verify the event.** The webhook reads the request body and the `x-signature` and `x-api-key` headers. It verifies the signature using `streamVideo.verifyWebhook(body, signature)`. Missing headers are rejected with HTTP 400; an invalid signature is rejected with HTTP 401.
+2. **Resolve the meeting.** For `call.session_started`, the handler reads `event.call.custom.meetingId`. If the custom meeting ID is missing, it returns HTTP 400. It then looks up the meeting while excluding meetings in completed, active, cancelled, or processing states. If no eligible meeting is found, it returns HTTP 404.
+3. **Mark the meeting active.** The handler updates the meeting status to `active` and records `startedAt`.
+4. **Resolve the configured agent.** It looks up the agent referenced by the meeting's `agentId`. If the agent does not exist, the handler returns HTTP 404.
+5. **Create the Stream call reference.** The handler uses `streamVideo.video.call("default", meetingId)`.
+6. **Connect the Realtime agent.** It calls `streamVideo.video.connectOpenAi` with the call, the server-side `OPENAI_API_KEY`, and `existingAgent.id` as `agentUserId`.
+7. **Bind the agent instructions.** It calls `realtimeClient.updateSession({ instructions: existingAgent.instructions })`. The saved instructions therefore configure the Realtime session when the agent is connected.
+
+The `agentUserId` is the configured agent's ID used as the agent participant identity in the Stream integration. It is not the meeting ID or the human caller's ID. The meeting ID identifies the call; the agent ID identifies the agent participant.
+
+### Agent role and instruction binding
+
+An agent's saved `instructions` define the role and behavior supplied to its Realtime session. For example, instructions can describe the agent's purpose, conversational style, responsibilities, and boundaries.
+
+The webhook loads these instructions from the agent associated with the meeting and passes them to `updateSession`. This keeps the session's agent configuration on the server rather than trusting instructions supplied by the browser.
+
+The current handler does not explicitly validate that the instruction string is non-empty before calling `updateSession`. A missing agent produces HTTP 404, but empty or malformed instructions are not handled by a dedicated validation branch in this code. If stricter behavior is required, validate the agent configuration before starting the Realtime connection.
+
+### Media and event responsibilities
+
+The responsibilities are split across the application and Stream:
+
+- **Stream Video** provides the meeting and call-participant infrastructure.
+- **The Stream Node SDK integration** connects the OpenAI Realtime agent to the specified call.
+- **OpenAI Realtime** provides the live AI conversation capability configured for that agent session.
+- **The webhook** performs server-side setup and handles the Stream call lifecycle events implemented by the application.
+
+The current `connectOpenAi` call does not explicitly set a Realtime model, voice, audio codec, turn-detection mode, or latency setting. Do not assume that this repository pins a particular value for those options based on this handler alone; consult the installed Stream integration version and its documentation before changing or documenting defaults.
+
+The handler also does not register explicit Realtime event listeners or custom per-turn logging in this code path. Avoid assuming that application-level event logging or custom audio processing is implemented here.
+
+### Related meeting lifecycle events
+
+The live agent startup is part of a larger meeting lifecycle:
+
+- `call.session_started`: marks an eligible meeting active, resolves its agent, and starts the Realtime connection.
+- `call.session_participant_left`: the current handler derives the meeting ID from the call CID and invokes `call.end()`. This implementation ends the call when this event is received; do not interpret it as a custom AI-only participant cleanup handler.
+- `call.session_ended`: changes an active meeting to processing and records its end time. This does not itself mean that a transcript is ready.
+- `call.transcription_ready`: stores the transcript URL and sends the `meetings/processing` event to Inngest. The separate post-meeting workflow processes the transcript and summary.
+- `call.recording_ready`: stores the recording URL.
+
+For the post-call processing sequence, see [Meeting Event and Summary Processing Lifecycle](#meeting-event-and-summary-processing-lifecycle).
+
+### API key security and environment configuration
+
+The OpenAI key must remain server-side:
+
+- `OPENAI_API_KEY`: secret used by the webhook when connecting the Realtime agent. Never rename it with a `NEXT_PUBLIC_` prefix or expose it to browser code.
+- `STREAM_VIDEO_SECRET_KEY`: Stream server secret used by the server-side Stream client.
+- `NEXT_PUBLIC_STREAM_VIDEO_API_KEY`: public Stream API key; the `NEXT_PUBLIC_` prefix makes it available to browser code.
+
+The Stream client is created in `src/lib/stream-video.ts`, which imports `server-only`. Keep server secrets in the local environment file, do not commit that file, and do not print secret values when debugging.
+
+### Model, voice, latency, and usage costs
+
+This repository's webhook does not explicitly select a Realtime model or voice in its `connectOpenAi` or `updateSession` calls. Check the installed `@stream-io/openai-realtime-api` version and current provider documentation before relying on a model, voice, or audio configuration default.
+
+Realtime usage can incur input-audio, output-audio, and text token charges, depending on the selected model and API configuration. Longer calls, repeated speech, large instruction prompts, and lengthy spoken answers can increase usage. Pricing and model availability can change; consult the [OpenAI API pricing page](https://openai.com/api/pricing/) before estimating costs.
+
+To keep development usage low:
+
+- Use short test calls and end them as soon as the behavior is verified.
+- Keep test instructions concise.
+- Avoid repeatedly triggering live sessions just to test unrelated UI changes.
+- Validate webhook parsing and meeting lookup separately where possible.
+- Use mocks for automated tests of the webhook and connection setup rather than making paid Realtime calls for every test run.
+
+### Local testing and debugging
+
+1. Configure your own Stream development credentials and OpenAI API key in `.env.local`. Never commit this file.
+2. Start the application with `npm run dev`.
+3. Expose the local webhook using the repository's `npm run dev:webhook` command. Configure the ngrok static domain expected by the script in `package.json`.
+4. Configure the Stream development project's webhook endpoint to point to the exposed `/api/webhook` route and subscribe to the lifecycle events required by the application.
+5. Create or select a meeting with a valid associated agent and non-empty instructions.
+6. Join the meeting and inspect the application server output and Stream webhook delivery logs.
+
+When startup fails, check the following without exposing credentials:
+
+- The webhook request reached the expected endpoint and passed signature verification.
+- The event contains `call.custom.meetingId`.
+- The meeting exists and is in a state accepted by the handler.
+- The meeting references an existing agent.
+- The agent has usable instructions.
+- The server environment contains a valid OpenAI key and Stream credentials, and the OpenAI account has available quota.
+- The installed Stream SDK and Realtime integration versions are compatible.
+
+### Current limitations and recovery considerations
+
+The current webhook does not implement a dedicated error-recovery path around `connectOpenAi`, explicit Realtime disconnect listeners, or application-managed WebSocket reconnection. Do not assume that a failed connection or mid-call disconnect is automatically recovered by this application. Inspect server and provider logs, verify credentials and quota, and reproduce with a short development call before implementing a recovery strategy.
+
+The handler updates the meeting to active before it looks up the agent and establishes the Realtime connection. A missing agent or a connection failure can therefore occur after the meeting status has already changed. Any future reliability improvement should consider how to handle that state transition and how to prevent duplicate session setup.
+
+For implementation details, see:
+
+- `src/app/api/webhook/route.ts` ? webhook verification, meeting lookup, agent connection, and lifecycle handling.
+- `src/lib/stream-video.ts` ? server-side Stream Video client.
+- `package.json` ? installed Stream and OpenAI SDK versions.
+- [Stream AI voice assistant tutorial](https://getstream.io/video/sdk/react/tutorial/ai-voice-assistant/)
+- [OpenAI Realtime documentation](https://developers.openai.com/api/docs/guides/realtime)
+
 ## Development guidelines
 
 Please keep contributions consistent with the existing codebase.

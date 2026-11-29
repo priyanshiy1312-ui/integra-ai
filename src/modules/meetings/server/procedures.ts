@@ -7,7 +7,9 @@ import {
   eq,
   exists,
   getTableColumns,
+  gte,
   ilike,
+  lte,
   inArray,
   sql,
 } from "drizzle-orm";
@@ -460,10 +462,21 @@ export const meetingsRouter = createTRPCRouter({
             MeetingStatus.Cancelled,
           ])
           .nullish(),
+        from: z.union([z.string().datetime(), z.literal("")]).nullish(),
+        to: z.union([z.string().datetime(), z.literal("")]).nullish(),
       })
     )
     .query(async ({ ctx, input }) => {
-      const { search, page, pageSize, status, agentId } = input;
+      const { search, page, pageSize, status, agentId, from, to } = input;
+
+      const conditions = and(
+        eq(meetings.userId, ctx.auth.user.id),
+        search ? ilike(meetings.name, `%${search}%`) : undefined,
+        status ? eq(meetings.status, status) : undefined,
+        agentId ? eq(meetings.agentId, agentId) : undefined,
+        from ? gte(meetings.createdAt, new Date(from)) : undefined,
+        to ? lte(meetings.createdAt, new Date(to)) : undefined
+      );
 
       const data = await db
         .select({
@@ -475,14 +488,7 @@ export const meetingsRouter = createTRPCRouter({
         })
         .from(meetings)
         .innerJoin(agents, eq(meetings.agentId, agents.id))
-        .where(
-          and(
-            eq(meetings.userId, ctx.auth.user.id),
-            search ? ilike(meetings.name, `%${search}%`) : undefined,
-            status ? eq(meetings.status, status) : undefined,
-            agentId ? eq(meetings.agentId, agentId) : undefined
-          )
-        )
+        .where(conditions)
         .orderBy(desc(meetings.createdAt), desc(meetings.id))
         .limit(pageSize)
         .offset((page - 1) * pageSize);
@@ -491,14 +497,7 @@ export const meetingsRouter = createTRPCRouter({
         .select({ count: count() })
         .from(meetings)
         .innerJoin(agents, eq(meetings.agentId, agents.id))
-        .where(
-          and(
-            eq(meetings.userId, ctx.auth.user.id),
-            search ? ilike(meetings.name, `%${search}%`) : undefined,
-            status ? eq(meetings.status, status) : undefined,
-            agentId ? eq(meetings.agentId, agentId) : undefined
-          )
-        );
+        .where(conditions);
 
       const totalPages = Math.ceil(total.count / pageSize);
       return {

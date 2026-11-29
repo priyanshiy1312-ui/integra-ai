@@ -19,5 +19,7 @@ export const useMeetingsFilters = () => {
     agentId: parseAsString
       .withDefault("")
       .withOptions({ clearOnDefault: true }),
+    from: parseAsString.withDefault("").withOptions({ clearOnDefault: true }),
+    to: parseAsString.withDefault("").withOptions({ clearOnDefault: true }),
   });
 };
