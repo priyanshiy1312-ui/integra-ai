@@ -53,7 +53,7 @@ export const ChatUI = ({
       setInitializationError("We couldn't connect to chat. Please try again.");
       throw error;
     }
-  }, [generateChatToken, attempt]);
+  }, [generateChatToken, attempt, meetingId]);
 
   const client = useCreateChatClient({
     apiKey: process.env.NEXT_PUBLIC_STREAM_CHAT_API_KEY!,

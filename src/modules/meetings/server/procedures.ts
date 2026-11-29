@@ -87,14 +87,49 @@ export const meetingsRouter = createTRPCRouter({
 
       return { status: "processing" as const };
     }),
-  generateChatToken: protectedProcedure.mutation(async ({ ctx }) => {
-    const token = streamChat.createToken(ctx.auth.user.id);
-    await streamChat.upsertUser({
-      id: ctx.auth.user.id,
-      role: "admin",
-    });
-    return token;
-  }),
+  generateChatToken: protectedProcedure
+    .input(z.object({ meetingId: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const [meeting] = await db
+        .select({ agent: agents })
+        .from(meetings)
+        .innerJoin(agents, eq(meetings.agentId, agents.id))
+        .where(
+          and(
+            eq(meetings.id, input.meetingId),
+            eq(meetings.userId, ctx.auth.user.id)
+          )
+        );
+
+      if (!meeting) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Meeting not found",
+        });
+      }
+
+      await streamChat.upsertUser({
+        id: ctx.auth.user.id,
+        name: ctx.auth.user.name,
+        role: "admin",
+        image: ctx.auth.user.image ?? undefined,
+      });
+
+      await streamChat.upsertUser({
+        id: meeting.agent.id,
+        name: meeting.agent.name,
+        image: generateAvatarUri({
+          seed: meeting.agent.name,
+          variant: "botttsNeutral",
+        }),
+      });
+
+      const channel = streamChat.channel("messaging", input.meetingId);
+      await channel.watch();
+      await channel.addMembers([ctx.auth.user.id, meeting.agent.id]);
+
+      return streamChat.createToken(ctx.auth.user.id);
+    }),
   getTranscript: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
