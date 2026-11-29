@@ -163,11 +163,89 @@ export async function POST(req: NextRequest) {
     const meetingId = event.call_cid.split(":")[1];
 
     if (!meetingId) {
-      return NextResponse.json({ error: "Missing meetingId" }, { status: 400 });
-    }
+      console.warn("Ignoring participant-left event without meeting ID");
+    } else {
+      const [meeting] = await db
+        .select({
+          id: meetings.id,
+          agentId: meetings.agentId,
+          status: meetings.status,
+        })
+        .from(meetings)
+        .where(eq(meetings.id, meetingId));
 
-    const call = streamVideo.video.call("default", meetingId);
-    await call.end();
+      if (!meeting || meeting.status !== "active") {
+        console.info("Ignoring participant-left event for inactive or missing meeting", {
+          meetingId,
+          status: meeting?.status,
+        });
+      } else {
+        // Allow reconnects and out-of-order participant events to settle.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+
+        try {
+          const [latestMeeting] = await db
+            .select({
+              agentId: meetings.agentId,
+              status: meetings.status,
+            })
+            .from(meetings)
+            .where(eq(meetings.id, meetingId));
+
+          if (!latestMeeting || latestMeeting.status !== "active") {
+            console.info("Meeting is no longer active; skipping termination", {
+              meetingId,
+              status: latestMeeting?.status,
+            });
+          } else {
+            const call = streamVideo.video.call("default", meetingId);
+            const participantResponse = await call.queryCallParticipants({
+              filter_conditions: {
+                user_id: { $eq: latestMeeting.agentId },
+              },
+              limit: 100,
+            });
+
+            // Stream reports the total connected count even for filtered results.
+            // Subtract the agent's connected sessions to determine whether humans remain.
+            const connectedAgentSessions = participantResponse.participants.length;
+            const totalParticipants = participantResponse.total_participants;
+
+            if (
+              !Number.isInteger(totalParticipants) ||
+              totalParticipants < connectedAgentSessions
+            ) {
+              console.warn("Invalid participant count; keeping meeting active", {
+                meetingId,
+                totalParticipants,
+                connectedAgentSessions,
+              });
+            } else {
+              const humanParticipantCount =
+                totalParticipants - connectedAgentSessions;
+
+              if (humanParticipantCount > 0) {
+                console.info("Keeping meeting active; human participants remain", {
+                  meetingId,
+                  humanParticipantCount,
+                });
+              } else {
+                await call.end();
+                console.info("Ended meeting after final human participant left", {
+                  meetingId,
+                });
+              }
+            }
+          }
+        } catch (error) {
+          // An uncertain Stream response must never end a shared call.
+          console.error("Unable to verify current call participants; keeping call active", {
+            meetingId,
+            error,
+          });
+        }
+      }
+    }
   } else if (eventType === "call.session_ended") {
     const event = payload as CallEndedEvent;
     const meetingId = event.call.custom?.meetingId;
