@@ -45,7 +45,7 @@ export const ChatUI = ({
   const [attempt, setAttempt] = useState(0);
   const tokenProvider = useCallback(async () => {
     try {
-      const { token } = await generateChatToken();
+      const { token } = await generateChatToken({ meetingId });
       if (!token) throw new Error("Chat token was empty");
       return token;
     } catch (error) {

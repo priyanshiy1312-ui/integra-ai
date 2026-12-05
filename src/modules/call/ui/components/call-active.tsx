@@ -84,39 +84,42 @@ export const CallActive = ({ onLeave, meetingName, meetingId }: Props) => {
       </div>
 
       {chatOpen && (
-        <>
+        <button
+          type="button"
+          aria-label="Close chat panel"
+          onClick={() => setChatOpen(false)}
+          className="fixed inset-0 z-40 bg-black/50 sm:hidden"
+        />
+      )}
+
+      <aside
+        aria-hidden={!chatOpen}
+        className={`fixed inset-x-0 bottom-0 z-50 ${
+          chatOpen ? "flex" : "hidden"
+        } h-[80dvh] w-full flex-col rounded-t-2xl border-t bg-white text-foreground shadow-2xl sm:inset-y-0 sm:left-auto sm:right-0 sm:h-full sm:w-[420px] sm:rounded-none sm:border-l sm:border-t-0`}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b px-4 py-3">
+          <div>
+            <h2 className="font-semibold">Meeting chat</h2>
+            <p className="text-xs text-muted-foreground">
+              Chat with participants and your AI assistant
+            </p>
+          </div>
+
           <button
             type="button"
-            aria-label="Close chat panel"
             onClick={() => setChatOpen(false)}
-            className="fixed inset-0 z-40 bg-black/50 sm:hidden"
-          />
+            aria-label="Close chat"
+            className="rounded-full p-2 hover:bg-muted"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
 
-          <aside className="fixed inset-x-0 bottom-0 z-50 flex h-[80dvh] w-full flex-col rounded-t-2xl border-t bg-white text-foreground shadow-2xl sm:inset-y-0 sm:left-auto sm:right-0 sm:h-full sm:w-[420px] sm:rounded-none sm:border-l sm:border-t-0">
-            <div className="flex shrink-0 items-center justify-between border-b px-4 py-3">
-              <div>
-                <h2 className="font-semibold">Meeting chat</h2>
-                <p className="text-xs text-muted-foreground">
-                  Chat with participants and your AI assistant
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setChatOpen(false)}
-                aria-label="Close chat"
-                className="rounded-full p-2 hover:bg-muted"
-              >
-                <X className="size-5" />
-              </button>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <ChatProvider meetingId={meetingId} meetingName={meetingName} />
-            </div>
-          </aside>
-        </>
-      )}
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <ChatProvider meetingId={meetingId} meetingName={meetingName} />
+        </div>
+      </aside>
     </div>
   );
 };
