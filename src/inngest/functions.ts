@@ -5,6 +5,7 @@ import { createAgent, openai, TextMessage } from "@inngest/agent-kit";
 import { db } from "@/db";
 import { agents, meetings, user } from "@/db/schema";
 import { inngest } from "@/inngest/client";
+import { streamVideo } from "@/lib/stream-video";
 
 import { StreamTranscriptItem } from "@/modules/meetings/types";
 
@@ -142,6 +143,75 @@ export const meetingsProcessing = inngest.createFunction(
             eq(meetings.status, "processing")
           )
         );
+    });
+  }
+);
+
+
+export const meetingVacancyCheck = inngest.createFunction(
+  {
+    id: "meetings/check-vacancy",
+    retries: 3,
+  },
+  { event: "meetings/check-vacancy" },
+  async ({ event, step }) => {
+    await step.sleep("allow-participant-reconnect", "2s");
+
+    await step.run("verify-and-end-vacant-call", async () => {
+      const [meeting] = await db
+        .select({
+          agentId: meetings.agentId,
+          status: meetings.status,
+        })
+        .from(meetings)
+        .where(eq(meetings.id, event.data.meetingId));
+
+      if (!meeting || meeting.status !== "active") {
+        return;
+      }
+
+      const call = streamVideo.video.call(
+        "default",
+        event.data.meetingId
+      );
+
+      const response = await call.queryCallParticipants({
+        filter_conditions: {
+          user_id: { $eq: meeting.agentId },
+        },
+        limit: 100,
+      });
+
+      if (!Array.isArray(response.participants)) {
+        throw new Error("Invalid Stream participant response");
+      }
+
+      const connectedAgentSessions = response.participants.length;
+      const totalParticipants = response.total_participants;
+
+      if (
+        !Number.isInteger(totalParticipants) ||
+        totalParticipants < connectedAgentSessions
+      ) {
+        throw new Error("Invalid Stream participant count; cannot end call safely");
+      }
+
+      const humanParticipantCount =
+        totalParticipants - connectedAgentSessions;
+
+      if (humanParticipantCount > 0) {
+        console.info("Keeping meeting active; human participants remain", {
+          meetingId: event.data.meetingId,
+          humanParticipantCount,
+        });
+        return;
+      }
+
+      await call.end();
+
+      console.info("Ended meeting after final human participant left", {
+        meetingId: event.data.meetingId,
+      });
     });
   }
 );
